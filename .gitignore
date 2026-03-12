@@ -1,0 +1,17 @@
+# Build artifacts
+*.dll
+*.obj
+*.lib
+*.exp
+*.cat
+*.etl
+*.pdb
+
+# IDE / editor
+.vs/
+*.user
+*.suo
+.vscode/
+
+# Claude Code
+.claude/
