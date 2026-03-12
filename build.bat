@@ -10,20 +10,14 @@ REM ----------------------------------------------------------------
 REM 1. Find Visual Studio (vcvars64)
 REM ----------------------------------------------------------------
 set "VCVARS="
-set "VS_X86=C:\Program Files (x86)\Microsoft Visual Studio"
-for %%v in (18 17) do (
-    for %%e in (Community Professional Enterprise BuildTools) do (
-        if exist "E:\Program Files\Microsoft Visual Studio\%%v\%%e\VC\Auxiliary\Build\vcvars64.bat" (
-            set "VCVARS=E:\Program Files\Microsoft Visual Studio\%%v\%%e\VC\Auxiliary\Build\vcvars64.bat"
-            goto :found_vs
-        )
-        if exist "C:\Program Files\Microsoft Visual Studio\%%v\%%e\VC\Auxiliary\Build\vcvars64.bat" (
-            set "VCVARS=C:\Program Files\Microsoft Visual Studio\%%v\%%e\VC\Auxiliary\Build\vcvars64.bat"
-            goto :found_vs
-        )
-        if exist "!VS_X86!\%%v\%%e\VC\Auxiliary\Build\vcvars64.bat" (
-            set "VCVARS=!VS_X86!\%%v\%%e\VC\Auxiliary\Build\vcvars64.bat"
-            goto :found_vs
+REM Check all common VS install roots and version folder names (internal: 18,17,16; year: 2025,2022,2019)
+for %%r in ("E:\Program Files\Microsoft Visual Studio" "C:\Program Files\Microsoft Visual Studio" "C:\Program Files (x86)\Microsoft Visual Studio") do (
+    for %%v in (18 2025 17 2022 16 2019) do (
+        for %%e in (Enterprise Professional Community BuildTools) do (
+            if exist "%%~r\%%v\%%e\VC\Auxiliary\Build\vcvars64.bat" (
+                set "VCVARS=%%~r\%%v\%%e\VC\Auxiliary\Build\vcvars64.bat"
+                goto :found_vs
+            )
         )
     )
 )

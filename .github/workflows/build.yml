@@ -19,15 +19,10 @@ jobs:
     - name: Install WDK NuGet package
       shell: pwsh
       run: |
-        nuget install Microsoft.Windows.WDK.x64 -OutputDirectory $env:USERPROFILE\.nuget\packages -NonInteractive
-        # Flatten nuget.exe layout to dotnet layout expected by build.bat
-        $pkg = Get-ChildItem "$env:USERPROFILE\.nuget\packages\Microsoft.Windows.WDK.x64.*" -Directory | Select-Object -First 1
-        $ver = $pkg.Name -replace '^Microsoft\.Windows\.WDK\.x64\.',''
-        $dst = "$env:USERPROFILE\.nuget\packages\microsoft.windows.wdk.x64\$ver"
-        if (!(Test-Path $dst)) {
-          New-Item -ItemType Directory -Path $dst -Force | Out-Null
-          Copy-Item "$($pkg.FullName)\*" $dst -Recurse
-        }
+        nuget install Microsoft.Windows.WDK.x64 -OutputDirectory wdk_nuget -NonInteractive
+        $pkg = Get-ChildItem wdk_nuget\Microsoft.Windows.WDK.x64.* -Directory | Select-Object -First 1
+        Write-Host "WDK package: $($pkg.FullName)"
+        echo "WDK=$($pkg.FullName)\c" >> $env:GITHUB_ENV
 
     - name: Build driver
       shell: cmd
