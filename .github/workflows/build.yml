@@ -1,0 +1,136 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+    branches: [master]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install WDK NuGet package
+      shell: pwsh
+      run: |
+        nuget install Microsoft.Windows.WDK.x64 -OutputDirectory $env:USERPROFILE\.nuget\packages -NonInteractive
+        # Flatten nuget.exe layout to dotnet layout expected by build.bat
+        $pkg = Get-ChildItem "$env:USERPROFILE\.nuget\packages\Microsoft.Windows.WDK.x64.*" -Directory | Select-Object -First 1
+        $ver = $pkg.Name -replace '^Microsoft\.Windows\.WDK\.x64\.',''
+        $dst = "$env:USERPROFILE\.nuget\packages\microsoft.windows.wdk.x64\$ver"
+        if (!(Test-Path $dst)) {
+          New-Item -ItemType Directory -Path $dst -Force | Out-Null
+          Copy-Item "$($pkg.FullName)\*" $dst -Recurse
+        }
+
+    - name: Build driver
+      shell: cmd
+      run: build.bat
+
+    - name: Create self-signed certificate & sign
+      shell: pwsh
+      run: |
+        $certName = "VDisplay Driver (CI)"
+        $pfxPass = "VDisplay2026"
+
+        # Create code signing cert
+        $cert = New-SelfSignedCertificate `
+          -Type CodeSigningCert `
+          -Subject "CN=$certName" `
+          -CertStoreLocation Cert:\CurrentUser\My `
+          -NotAfter (Get-Date).AddYears(10) `
+          -KeyExportPolicy Exportable
+
+        $thumbprint = $cert.Thumbprint
+        Write-Host "Certificate thumbprint: $thumbprint"
+
+        # Export PFX (with private key) and CER (public only)
+        $secPass = ConvertTo-SecureString -String $pfxPass -Force -AsPlainText
+        Export-PfxCertificate -Cert "Cert:\CurrentUser\My\$thumbprint" -FilePath VDisplay.pfx -Password $secPass
+        Export-Certificate -Cert "Cert:\CurrentUser\My\$thumbprint" -FilePath VDisplay.cer
+
+        # Find signtool
+        $signtool = $null
+        foreach ($root in @("${env:ProgramFiles(x86)}", "$env:ProgramFiles")) {
+          $base = "$root\Windows Kits\10\bin"
+          if (Test-Path $base) {
+            Get-ChildItem $base -Directory | Sort-Object Name -Descending | ForEach-Object {
+              $candidate = "$($_.FullName)\x64\signtool.exe"
+              if ((-not $signtool) -and (Test-Path $candidate)) { $signtool = $candidate }
+            }
+          }
+        }
+        if (-not $signtool) { throw "signtool.exe not found" }
+        Write-Host "signtool: $signtool"
+
+        # Sign the DLL
+        & $signtool sign /fd SHA256 /sha1 $thumbprint $PWD\VDisplay.dll
+        if ($LASTEXITCODE -ne 0) { throw "signtool failed on DLL" }
+
+        # Create and sign catalog
+        if (Test-Path VDisplay.cat) { Remove-Item VDisplay.cat -Force }
+        New-FileCatalog -Path $PWD -CatalogFilePath $PWD\VDisplay.cat -CatalogVersion 2.0 | Out-Null
+        & $signtool sign /fd SHA256 /sha1 $thumbprint $PWD\VDisplay.cat
+        if ($LASTEXITCODE -ne 0) { throw "signtool failed on catalog" }
+
+        Write-Host "Signing complete."
+
+    - name: Package release artifacts
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Path release -Force | Out-Null
+        Copy-Item VDisplay.dll   release/
+        Copy-Item VDisplay.inf   release/
+        Copy-Item VDisplay.cat   release/
+        Copy-Item VDisplay.pfx   release/
+        Copy-Item VDisplay.cer   release/
+        Copy-Item install.ps1    release/
+        Copy-Item uninstall.ps1  release/
+        Copy-Item LICENSE        release/
+        Copy-Item README.md      release/
+        Compress-Archive -Path release/* -DestinationPath VDisplay-release.zip
+
+    - name: Upload build artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: VDisplay-signed
+        path: |
+          release/VDisplay.dll
+          release/VDisplay.inf
+          release/VDisplay.cat
+          release/VDisplay.pfx
+          release/VDisplay.cer
+          release/install.ps1
+          release/uninstall.ps1
+
+    - name: Create GitHub Release
+      if: startsWith(github.ref, 'refs/tags/v')
+      uses: softprops/action-gh-release@v2
+      with:
+        files: |
+          VDisplay-release.zip
+          release/VDisplay.pfx
+          release/VDisplay.cer
+        body: |
+          ## VDisplay ${{ github.ref_name }}
+
+          ### Quick Install
+          1. Download `VDisplay-release.zip` and extract
+          2. **Import the certificate:** Right-click `VDisplay.cer` → Install Certificate → Local Machine → Trusted Publishers. Repeat for Trusted Root Certification Authorities.
+          3. **Or import the PFX:** `Import-PfxCertificate -FilePath VDisplay.pfx -CertStoreLocation Cert:\LocalMachine\TrustedPublisher -Password (ConvertTo-SecureString "VDisplay2026" -AsPlainText -Force)`
+          4. Run `install.ps1` as Administrator
+
+          ### What's included
+          - `VDisplay.dll` — Signed driver binary
+          - `VDisplay.inf` — Driver INF
+          - `VDisplay.cat` — Signed catalog
+          - `VDisplay.cer` — Public certificate (import to trust the driver)
+          - `VDisplay.pfx` — Certificate with private key (password: `VDisplay2026`)
+          - `install.ps1` / `uninstall.ps1` — Install/uninstall scripts
+        generate_release_notes: true
